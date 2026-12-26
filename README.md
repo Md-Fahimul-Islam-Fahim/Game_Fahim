@@ -4,7 +4,7 @@ A third-person fantasy adventure through a river valley inspired by Bangladesh. 
 
 **[Play on GitHub Pages](https://md-fahimul-islam-fahim.github.io/Game_Fahim/)** · [Deployment history](https://github.com/Md-Fahimul-Islam-Fahim/Game_Fahim/actions/workflows/deploy.yml)
 
-Use a desktop browser with WebGL 2, hardware acceleration, a keyboard, and a mouse. Sound begins on the first gesture. The speaker button toggles audio.
+Use a desktop browser with WebGL 2, hardware acceleration, a keyboard, and a mouse. Sound begins on the first gesture. Press **M** to toggle audio during play.
 
 ## Find the shards
 
@@ -12,22 +12,29 @@ Use a desktop browser with WebGL 2, hardware acceleration, a keyboard, and a mou
 - **Panam Bridge** lies to the east. Ring the brass bell on the left of the arch and watch for Aleya bolts.
 - **Nilgiri Ridge** rises northwest of the sanctum. Leave the warning circle before a Mati-Rakkhosh brings its fists down.
 - Clear the two guardians at each shrine, then collect the shard. Pick up pink healing lotuses by walking over them.
-- Once all three pedestals glow, enter **Maha-Mandir** from the south. Dodge Shila-Bagh’s pounces, jump over its roar, and strike when its runes flare.
+- Once all three pedestals glow, enter **Maha-Mandir** from the south. Dodge Shila-Bagh’s pounces and jump over the shockwave. Its armor reduces damage until its runes flare. Strike while **Exposed** for double damage. At half health the tiger becomes enraged, chaining three pounces and firing volleys at range.
 
 The compass points toward the closest outstanding objective. You can tackle the three shrines in any order.
 
+## Points
+
+Each point of damage dealt earns one point. Defeating a Jol-Pishach, Aleya, Mati-Rakkhosh or Shila-Bagh adds 100, 150, 250 or 1,000 bonus points respectively. Ringing the bell adds 50 and each shard adds 250. Your score appears below the shard counter and on the pause and results screens. Play Again resets it.
+
 ## Controls
+
+Click **Play** to capture the mouse. Move it to turn and aim. The crosshair turns teal when aimed at a spirit. **Esc** pauses the game and releases the pointer. Click **Resume** to capture it again. If the browser blocks pointer lock, movement over the game canvas still steers the traveler.
 
 | Action | Keys or mouse |
 | --- | --- |
-| Move relative to camera | WASD or arrows |
-| Orbit and tilt | Drag mouse |
+| Move forward, strafe and backpedal | WASD or arrows |
+| Turn and aim | Move mouse |
 | Sprint | Hold Shift |
 | Jump | Space |
-| Sword combo | Left click or F (hold F to chain) |
+| Sword combo | Left click or F (hold either to chain) |
 | Lotus-light bolt | Right click or Q |
 | Ring bell or collect shard | E |
 | Dodge roll | C or Tab |
+| Mute or unmute | M |
 | Pause or resume | Esc |
 
 ## Local development

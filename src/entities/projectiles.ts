@@ -22,7 +22,7 @@ export class Effects {
   radius = 0
   hearts: T.Group[]
   constructor(scene: T.Scene) {
-    this.shots = Array.from({ length: 16 }, (_, i) => projectile(scene, i < 9))
+    this.shots = Array.from({ length: 24 }, (_, i) => projectile(scene, i < 9))
     this.ripple.rotation.x = -pi / 2
     scene.add(this.ripple)
     this.hearts = Array.from({ length: 8 }, () => {
@@ -57,7 +57,17 @@ export class Effects {
       .copy(target)
       .sub(p)
       .normalize()
-      .multiplyScalar(friendly ? 23 : 7.5)
+      .multiplyScalar(friendly ? 26 : 10.25)
+  }
+  volley(from: T.Vector3, to: T.Vector3) {
+    const direction = to.clone().sub(from)
+    for (const angle of [-0.23, 0, 0.23]) {
+      const target = direction
+        .clone()
+        .applyAxisAngle(v(0, 1, 0), angle)
+        .add(from)
+      this.fire(from, target, false)
+    }
   }
   update(dt: number, t: number, hit: (p: T.Vector3, friendly: boolean) => boolean) {
     for (const s of this.shots)

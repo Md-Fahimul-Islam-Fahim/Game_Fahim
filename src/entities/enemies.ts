@@ -41,10 +41,10 @@ export class Spirit {
     this.root.add(m)
     scene.add(this.root)
     const [hp, speed, r] = {
-      slime: [46, 2.45, 0.71],
-      wisp: [41, 2.73, 0.57],
-      golem: [85, 2.04, 1.03],
-      tiger: [430, 4.68, 1.96],
+      slime: [74, 3.35, 0.71],
+      wisp: [64, 3.4, 0.57],
+      golem: [132, 2.85, 1.03],
+      tiger: [620, 6.1, 1.96],
     }[kind]
     this.hp = this.life = hp
     this.speed = speed
@@ -96,6 +96,9 @@ export class Spirit {
     })
     this.reset()
   }
+  get enraged() {
+    return this.kind === 'tiger' && this.hp <= this.life / 2
+  }
   reset() {
     this.hp = this.life
     this.flash = this.attacks = 0
@@ -131,13 +134,13 @@ export class Spirit {
       m.scale.setScalar(wind ? 1.43 : 1)
     }
     for (const a of this.arms) a.rotation.x = wind ? -2.73 : moving ? sin(t * 6) * 0.34 : 0
-    this.bossRig?.(t, wind, this.state === 'stun', moving)
+    this.bossRig?.(t, wind, this.state === 'stun', moving, this.enraged)
     this.blob.position.copy(ground(this.p.x, this.p.z, 0.129))
     this.blob.position.y = Math.max(0.029, this.blob.position.y)
     this.ring.visible = wind
     this.ring.position.copy(this.blob.position)
     this.ring.position.y += 0.04
-    this.ring.scale.setScalar((this.kind === 'golem' ? 3.68 : boss ? 3.14 : 1.68) * (1 - 0.44 * this.timer))
+    this.ring.scale.setScalar((this.kind === 'golem' ? 4.1 : boss ? 3.14 : 1.68) * (1 - 0.44 * this.timer))
     this.bar.visible = !boss && this.hp < this.life
     this.bar.quaternion.copy(camera.quaternion)
     this.bar.position.copy(this.p)

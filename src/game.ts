@@ -1,10 +1,11 @@
 import * as T from 'three'
+import { Mouse } from './mouse'
 import { Traveler } from './entities/player'
 import { Spirit, names } from './entities/enemies'
 import { Effects } from './entities/projectiles'
 import { Sound } from './audio/sound'
 import { View, type Mode } from './ui/view'
-import { angle, clamp, cos, dir, dist, hypot, max, min, pi, sin, turn, v } from './utils/math'
+import { angle, clamp, cos, dir, dist, max, min, pi, sin, turn, v } from './utils/math'
 import { cameraLimit, constrain } from './utils/collision'
 import { ground, getTerrainHeight as H, surface } from './world/terrain'
 import { bellPoint, gatePoint, sites, landmarks } from './world/landmarks'
@@ -13,6 +14,7 @@ import type { particles } from './world/particles'
 
 type Places = ReturnType<typeof landmarks>
 type FX = ReturnType<typeof particles>
+const points = { slime: 100, wisp: 150, golem: 250, tiger: 1000, bell: 50, shard: 250 }
 const region = ['Sundar Grove', 'Panam Bridge', 'Nilgiri Ridge', 'Maha-Mandir']
 const arena = ground(0, -34)
 const aim = (p: T.Vector3, y = 1) => p.clone().add(v(0, y, 0))
@@ -37,6 +39,7 @@ export class Game {
   shots: Effects
   gems: T.Group[]
   count = 0
+  score = 0
   kills = 0
   elapsed = 0
   yaw = pi
@@ -51,7 +54,7 @@ export class Game {
   queue = 0
   boltQueue = 0
   use = false
-  dragging?: { x: number; y: number; moved: boolean; button: number }
+  mouse: Mouse
   constructor(
     public scene: T.Scene,
     public cam: T.PerspectiveCamera,
@@ -75,14 +78,28 @@ export class Game {
     this.gems = sites.map((p) => shard(scene, p))
     this.player.root.visible = this.player.blob.visible = false
     const pause = () => this.pause()
+    this.mouse = new Mouse(
+      canvas,
+      () => this.mode === 'playing',
+      (dx, dy) => {
+        this.yaw -= dx * 0.0038
+        this.pitch = clamp(this.pitch + dy * 0.0031, -0.45, 1.08)
+      },
+      (button) => {
+        if (button === 0) this.queue = 0.28
+        if (button === 2) this.boltQueue = 0.28
+      },
+      pause,
+    )
     for (const key of ['play', 'again']) ui.on(key, () => this.start())
     for (const key of ['resume', 'pause', 'close']) ui.on(key, pause)
     ui.on('home', () => this.start(true))
     ui.on('controls', () => this.setMode('controls'))
-    ui.on('sound', () => {
+    const mute = () => {
       this.audio.toggle()
       ui.sound(this.audio.muted)
-    })
+    }
+    ui.on('sound', mute)
     ui.on('full', async () => {
       if (document.fullscreenElement) await document.exitFullscreen()
       else await document.documentElement.requestFullscreen().catch(() => {})
@@ -98,6 +115,7 @@ export class Game {
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault()
       this.keys.add(k)
       if (e.repeat) return
+      if (k === 'KeyM') mute()
       if (k === 'Space') this.player.buffer = 0.16
       if (k === 'KeyE') this.use = true
       if (k === 'KeyF') this.queue = 0.25
@@ -109,37 +127,13 @@ export class Game {
       if (this.mode === 'playing') pause()
     })
     window.addEventListener('pointerdown', () => this.audio.unlock(), { once: true })
-    canvas.oncontextmenu = (e) => e.preventDefault()
-    canvas.onpointerdown = (e) => {
-      if (this.mode !== 'playing') return
-      canvas.setPointerCapture(e.pointerId)
-      this.dragging = { x: e.clientX, y: e.clientY, moved: false, button: e.button }
-    }
-    canvas.onpointermove = (e) => {
-      const a = this.dragging
-      if (!a || this.mode !== 'playing') return
-      const dx = e.clientX - a.x,
-        dy = e.clientY - a.y
-      if (!a.moved && hypot(dx, dy) < 4) return
-      a.moved = true
-      a.x = e.clientX
-      a.y = e.clientY
-      this.yaw -= dx * 0.006
-      this.pitch = clamp(this.pitch + dy * 0.005, -0.15, 1.08)
-    }
-    canvas.onpointerup = () => {
-      if (this.dragging && !this.dragging.moved) {
-        if (this.dragging.button === 0) this.queue = 0.28
-        if (this.dragging.button === 2) this.boltQueue = 0.28
-      }
-      this.dragging = undefined
-    }
   }
   setMode(m: Mode) {
     this.mode = m
-    this.ui.mode(m, this.elapsed, this.count, this.kills)
+    this.ui.mode(m, this.elapsed, this.count, this.kills, this.score)
     this.keys.clear()
-    this.dragging = undefined
+    if (m === 'playing') this.mouse.capture()
+    else this.mouse.clear()
     this.use = false
     this.queue = this.boltQueue = 0
     ;(document.activeElement as HTMLElement)?.blur()
@@ -158,9 +152,9 @@ export class Game {
     this.fx.clear()
     this.shots.clear()
     this.ui.clear()
-    this.count = this.elapsed = this.kills = this.stop = this.shake = 0
+    this.count = this.elapsed = this.kills = this.score = this.stop = this.shake = 0
     this.yaw = pi + 0.117
-    this.pitch = 0.205
+    this.pitch = 0.14
     this.awake = this.bell = this.exhausted = false
     this.open(this.places.puzzle, false)
     this.open(this.places.gate, false)
@@ -188,13 +182,26 @@ export class Game {
     a.roll = 0.46
     a.strike = 0
     a.rollDir.copy(this.movement())
-    if (!a.rollDir.lengthSq()) a.rollDir.copy(dir(a.root.rotation.y))
+    if (!a.rollDir.lengthSq()) a.rollDir.copy(dir(this.yaw))
     this.audio.play('roll')
   }
+  award(amount: number) {
+    this.score += amount
+    this.ui.points(this.score, amount)
+  }
   hit(e: Spirit, damage: number, heavy = false) {
+    if (e.hp <= 0 || this.mode !== 'playing') return
     const b = e === this.boss
-    if (b && e.state === 'stun') damage *= 2
+    if (b) damage = e.state === 'stun' ? damage * 2 : Math.round(damage * 0.7)
+    damage = min(e.hp, damage)
+    const wasAngry = e.enraged
     e.hp -= damage
+    this.award(damage + (e.hp === 0 ? points[e.kind] : 0))
+    if (b && !wasAngry && e.enraged && e.hp > 0) {
+      this.audio.play('roar')
+      this.fx.burst(aim(e.p, 2), 0xff4014, 42)
+      this.ui.notice('Shila-Bagh enraged')
+    }
     e.flash = 0.105
     const p = aim(e.p, b ? 2 : 1)
     this.fx.burst(p, b ? 0xffca5a : 0xff8742, heavy ? 24 : 10)
@@ -229,40 +236,57 @@ export class Game {
     this.ui.number(aim(a.p, 2.31), this.cam, '−' + amount, '#ff9267')
     if (a.hp <= 0) this.setMode('defeat')
   }
-  attacks() {
+  // Cast from the shoulder to the point beneath the center of the screen.
+  // Only assist if the reticle actually covers the spirit.
+  aimTarget() {
+    const cam = this.cam
+    const ray = cam.getWorldDirection(v())
+    const eye = cam.position
+    const forward = this.player.p.clone().sub(eye).dot(ray)
+    let depth = forward + 27
+    let target: T.Vector3 | undefined
+    for (const e of this.enemies) {
+      if (!e.root.visible || (e.kind === 'wisp' && !this.bell)) continue
+      const center = aim(e.p, e.kind === 'slime' ? 0.7 : e === this.boss ? 1.9 : 1.62)
+      const along = center.clone().sub(eye).dot(ray)
+      if (along <= forward || along >= depth || cos(angle(this.player.p, e.p) - this.yaw) <= 0) continue
+      const at = eye.clone().addScaledVector(ray, along)
+      if (dist(at, center) > e.radius + 0.28 || Math.abs(at.y - center.y) > e.radius + 0.55) continue
+      depth = along
+      target = center
+    }
+    const at = v()
+    for (let d = forward + 0.5; d < depth; d += 0.5) {
+      at.copy(eye).addScaledVector(ray, d)
+      if (at.y <= H(at.x, at.z)) return { point: at, focused: false }
+    }
+    return { point: target ?? at.copy(eye).addScaledVector(ray, depth), focused: !!target }
+  }
+  attacks(t: number) {
     const a = this.player
     if (a.roll || a.strike > 0 || a.cast > 0.18) return
-    const slash = this.queue > 0 || this.keys.has('KeyF')
-    const bolt = this.boltQueue > 0 || this.keys.has('KeyQ')
+    const slash = this.queue > 0 || this.mouse.slash || this.keys.has('KeyF')
+    const bolt = this.boltQueue > 0 || this.mouse.bolt || this.keys.has('KeyQ')
     if (!slash && !(bolt && a.cast === 0 && a.mana >= 14)) return
-    const foes = this.enemies
-      .filter((e) => e.root.visible && (this.bell || e.kind !== 'wisp'))
-      .sort((b, c) => dist(a.p, b.p) - dist(a.p, c.p))
     if (slash) {
       this.queue = 0
       a.combo = a.chain > 0 ? (a.combo % 3) + 1 : 1
       a.chain = 0.84
       const heavy = a.combo === 3
       a.strike = heavy ? 0.41 : 0.3
-      const foe = foes[0]
-      if (foe && dist(a.p, foe.p) < 3.6 + foe.radius) a.root.rotation.y = angle(a.p, foe.p)
       this.audio.play('slash')
-      for (const e of foes) {
+      for (const e of this.enemies) {
+        if (!e.root.visible || (e.kind === 'wisp' && !this.bell)) continue
         if (dist(e.p, a.p) > (heavy ? 3.15 : 2.65) + e.radius || Math.abs(e.p.y - a.p.y) > 3) continue
-        if (cos(angle(a.p, e.p) - a.root.rotation.y) > -0.21) this.hit(e, heavy ? 29 : 16, heavy)
+        if (cos(angle(a.p, e.p) - this.yaw) > 0.08) this.hit(e, heavy ? 29 : 16, heavy)
       }
     } else {
       this.boltQueue = 0
-      const e = foes.find((e) => dist(e.p, a.p) < 22 && cos(angle(a.p, e.p) - this.yaw) > -0.05)
       a.mana -= 14
       a.cast = 0.37
-      a.root.rotation.y = e ? angle(a.p, e.p) : this.yaw
       const p = aim(a.p, 1.38)
-      this.shots.fire(
-        p,
-        e ? aim(e.p, e.kind === 'slime' ? 0.68 : 1.74) : p.clone().add(dir(this.yaw, 17)),
-        true,
-      )
+      this.camera(t)
+      this.shots.fire(p, this.aimTarget().point, true)
       this.audio.play('bolt')
       this.fx.burst(p, 0x70ffef, 7)
     }
@@ -291,9 +315,9 @@ export class Game {
       this.audio.play('jump')
     }
     if (a.roll) move.copy(a.rollDir)
-    if (move.lengthSq() && !a.strike)
-      a.root.rotation.y = turn(a.root.rotation.y, Math.atan2(move.x, move.z), min(1, dt * 18))
-    this.attacks()
+    // Strafing and backpedaling preserve aim. Rolls follow their travel direction.
+    a.root.rotation.y = a.roll ? Math.atan2(a.rollDir.x, a.rollDir.z) : this.yaw
+    this.attacks(t)
     this.queue = down(this.queue, dt)
     this.boltQueue = down(this.boltQueue, dt)
     p.addScaledVector(move, dt * (a.roll ? 11 : fast ? 9.6 : a.strike ? 3.15 : 5.92)).addScaledVector(
@@ -346,6 +370,7 @@ export class Game {
       if (this.use) {
         this.open(this.places.puzzle, true)
         this.bell = true
+        this.award(points.bell)
         this.audio.play('bell')
         this.fx.burst(bell, 0xffdb75, 37)
         this.ui.notice('Panam arch opened')
@@ -369,6 +394,7 @@ export class Game {
       active = true
       if (this.use) {
         this.count++
+        this.award(points.shard)
         g.visible = false
         this.audio.play('shard')
         this.fx.burst(g.position, 0x70fff2, 45)
@@ -380,7 +406,6 @@ export class Game {
     })
     if (dist(p, gatePoint) < 5 && this.count < 3) label = 'Seal · ' + this.count + ' / 3 Lotus Shards'
     if (this.count === 3 && !this.awake && dist(p, arena) < 14.25 && Math.abs(p.x) < 3.34 && p.z > -22) {
-      this.pitch = max(0.42, this.pitch)
       this.awake = true
       this.boss.show(true)
       this.boss.change('chase')
@@ -415,7 +440,7 @@ export class Game {
       e.animate(t, this.cam)
       return
     }
-    const angry = b && e.hp < e.life * 0.5
+    const angry = e.enraged
     e.timer = down(e.timer, dt)
     e.flash = down(e.flash, dt)
     if (!b && e.state !== 'home' && (dist(a.p, e.home) > 21 || dist(p, e.home) > 17)) e.change('home')
@@ -429,29 +454,31 @@ export class Game {
       towards(e.home, 4.2)
       if (dist(p, e.home) < 0.35) e.change('idle')
     } else if (e.state === 'idle') {
-      if (d < 12.4) e.change('chase')
+      if (d < 15) e.change('chase')
       else if (d < 42) towards(e.home.clone().add(dir(t * 0.55 + e.home.z, 1.5)), 0.88)
     } else if (e.state === 'chase') {
-      if (d > (b ? 9.5 : w ? 11 : g ? 3 : 4.6)) towards(a.p, e.speed * (angry ? 1.48 : 1))
+      if (d > (b ? 11.5 : w ? 12 : g ? 3.4 : 5.7)) towards(a.p, e.speed * (angry ? 1.48 : 1))
       else {
         e.root.rotation.y = angle(p, a.p)
         e.goal.copy(a.p)
         if (b && d < 1.5) e.goal.addScaledVector(dir(e.root.rotation.y), 2.78)
-        e.change('wind', g ? 1.12 : b ? (angry ? 0.53 : 0.84) : w ? 0.88 : 0.68)
+        e.change('wind', g ? 0.94 : b ? (angry ? 0.52 : 0.72) : w ? 0.78 : 0.57)
         if (w) this.audio.play('ring')
         if (b) this.audio.play('roar')
       }
     } else if (e.state === 'wind' && !e.timer) {
       if (w) {
-        this.shots.fire(aim(p, 1.62), aim(e.goal), false)
-        e.change('rest', 1.74)
+        if (++e.attacks % 2 === 0) this.shots.volley(aim(p, 1.62), aim(e.goal))
+        else this.shots.fire(aim(p, 1.62), aim(e.goal), false)
+        e.change('rest', 1.25)
       } else if (g) {
         this.fx.burst(aim(p, 0.29), 0xff7b35, 32)
         this.audio.play('hit')
-        if (d <= 3.68 && a.p.y - p.y < 1.35) this.hurt(p, 21)
+        if (d <= 4.1 && a.p.y - p.y < 1.35) this.hurt(p, 28)
         this.shake = 0.13
-        e.change('rest', 1.75)
+        e.change('rest', 1.22)
       } else {
+        if (angry && d > 4) this.shots.volley(aim(p, 1.65), aim(e.goal))
         e.start.copy(p)
         e.change('leap', b ? 0.51 : 0.45)
       }
@@ -459,12 +486,14 @@ export class Game {
       const u = 1 - e.timer / (b ? 0.51 : 0.45)
       p.copy(e.start).lerp(e.goal, u)
       p.y = H(p.x, p.z) + (b ? 2 : 1.12) * sin(pi * u)
-      if (dist(a.p, p) < (b ? 2.55 : 1.44) && u > 0.43 && a.p.y - p.y < 1.22) this.hurt(e.start, b ? 19 : 10)
+      if (dist(a.p, p) < (b ? 2.55 : 1.44) && u > 0.43 && a.p.y - p.y < 1.22)
+        this.hurt(e.start, angry ? 31 : b ? 25 : 15)
       if (e.timer === 0) {
         this.fx.burst(aim(p, 0.28), b ? 0xffb22c : 0x56ff99, b ? 30 : 12)
         if (b) {
           this.shake = 0.14
-          if (++e.attacks % (angry ? 3 : 2) === 0) {
+          if (++e.attacks >= (angry ? 3 : 2)) {
+            e.attacks = 0
             const wave = this.shots
             wave.radius = 0.4
             wave.ripple.visible = true
@@ -472,8 +501,8 @@ export class Game {
             e.change('stun', angry ? 1.85 : 2.35)
             this.audio.play('roar')
             this.ui.notice('Runes exposed')
-          } else e.change('rest', angry ? 0.29 : 0.76)
-        } else e.change('rest', 1.29)
+          } else e.change('rest', angry ? 0.22 : 0.58)
+        } else e.change('rest', 0.95)
       }
     } else if ((e.state === 'rest' || e.state === 'stun') && !e.timer) e.change('chase')
     if (e.state !== 'leap') {
@@ -493,10 +522,10 @@ export class Game {
       s = this.shots
     this.enemies.forEach((e) => this.enemy(e, dt, t))
     if (s.ripple.visible) {
-      s.radius += dt * 7.97
+      s.radius += dt * (this.boss.enraged ? 10.5 : 8.8)
       s.ripple.scale.setScalar(s.radius)
       if (Math.abs(dist(s.ripple.position, a.p) - s.radius) < 0.5 && a.p.y < 9.53)
-        this.hurt(s.ripple.position, 15)
+        this.hurt(s.ripple.position, 22)
       if (s.radius > 25) s.ripple.visible = false
     }
     s.update(dt, t, (p, friendly) => {
@@ -513,7 +542,7 @@ export class Game {
           return true
         }
       } else if (dist(p, a.p) < 0.85 && Math.abs(a.p.y + 1 - p.y) < 1.1) {
-        this.hurt(p, 12)
+        this.hurt(p, 17)
         this.fx.burst(p, 0xff7522)
         return true
       }
@@ -528,21 +557,23 @@ export class Game {
       cam.rotation.set(0.177, 0.253 + 0.011 * sin(t * 0.092) - narrow, 0, 'YXZ')
       return
     }
-    const origin = aim(this.player.p, this.awake ? 2.02 : 1.57)
+    const origin = aim(this.player.p, 2.35)
+    const shoulder = dir(this.yaw - pi / 2, min(1.08, cam.aspect * 1.1))
+    const pivot = cameraLimit(origin, shoulder)
     const delta = dir(this.yaw, -this.distance * cos(this.pitch))
     delta.y = this.distance * sin(this.pitch)
-    const end = cameraLimit(origin, delta)
+    const end = cameraLimit(pivot, delta)
     // Lift the boom over ridges as well as pulling it in around colliders.
     for (let i = 2; i < 10; i++) {
       const u = i / 10
-      const h = H(origin.x + (end.x - origin.x) * u, origin.z + (end.z - origin.z) * u)
+      const h = H(pivot.x + (end.x - pivot.x) * u, pivot.z + (end.z - pivot.z) * u)
       end.y = max(end.y, origin.y + (h + 0.24 - origin.y) / u)
     }
     end.y = max(end.y, H(end.x, end.z) + 0.46)
     cam.position.copy(end)
     cam.position.x += this.shake * sin(t * 93)
     cam.position.y += this.shake * cos(t * 98)
-    cam.lookAt(origin)
+    cam.lookAt(pivot)
   }
   update(dt: number, t: number) {
     this.gems.forEach((g, i) => {
@@ -561,8 +592,9 @@ export class Game {
         this.fight(dt, t)
       }
       this.ui.bars(this.player.hp, this.player.stamina, this.player.mana, this.count)
-      this.ui.boss(this.awake ? (this.boss.hp / this.boss.life) * 100 : 0)
+      this.ui.boss(this.awake ? (this.boss.hp / this.boss.life) * 100 : 0, this.boss.state === 'stun')
     }
     this.camera(t)
+    if (this.mode === 'playing') this.ui.aim(this.aimTarget().focused)
   }
 }

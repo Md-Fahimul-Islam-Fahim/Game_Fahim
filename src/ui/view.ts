@@ -34,14 +34,15 @@ const lotus = `<svg class="lotus" viewBox="0 0 176 92" fill="none" stroke="curre
  </g></svg>`
 const controls = `<div class="keys">${[
   ['Move', 'WASD / Arrows'],
-  ['Orbit camera', 'Drag mouse'],
+  ['Turn & aim', 'Move mouse'],
   ['Sprint', 'Shift'],
   ['Jump', 'Space'],
   ['Sword combo', 'F / Left click'],
   ['Lotus bolt', 'Q / Right click'],
   ['Interact', 'E'],
   ['Dodge', 'C / Tab'],
-  ['Pause', 'Esc'],
+  ['Mute', 'M'],
+  ['Pause & release mouse', 'Esc'],
 ]
   .map(([a, b]) => `<div>${a}<kbd>${b}</kbd></div>`)
   .join('')}</div>`
@@ -60,11 +61,16 @@ export class View {
  <button class="round" id="pause" aria-label="Pause">${icon('pause')}</button></div>
  <section id="hud">
  <div id="bars">${(['heart', 'bolt', 'drop'] as const).map((id) => `<div>${icon(id)}<span><b id="${id}"></b></span></div>`).join('')}</div>
+ <div id="score"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0 15 9 24 12 15 15 12 24 9 15 0 12 9 9Z" fill="currentColor"/></svg>Score <strong>0</strong><small></small></div>
+ <svg id="reticle" viewBox="-18 -18 36 36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+ <path d="M0 -15v6 M0 15v-6 M-15 0h6 M15 0h-6"/>
+ <path d="M0 -3L3 0 0 3 -3 0Z" stroke="none" fill="currentColor"/>
+ </svg>
  <div id="compass"><em>➤</em> <span></span></div>
  <div id="notice"></div><div id="numbers"></div>
  <div id="boss">Shila-Bagh <span><b></b></span></div>
  <div id="prompt"></div>
- <div id="hints"><kbd>WASD</kbd> Move 　<kbd>Drag</kbd> Look 　<kbd>F</kbd> Slash 　<kbd>Q</kbd> Bolt 　<kbd>C</kbd> Dodge 　<kbd>Esc</kbd> Menu</div>
+ <div id="hints"><kbd>WASD</kbd> Move 　<kbd>Mouse</kbd> Aim 　<kbd>F</kbd> Slash 　<kbd>Q</kbd> Bolt 　<kbd>C</kbd> Dodge 　<kbd>Esc</kbd> Menu</div>
  <div id="hurt"></div></section>
  <section id="modal"><article>
  <button id="close" aria-label="Close">${icon('close')}</button>
@@ -79,7 +85,7 @@ export class View {
     get('sound').innerHTML = icon(muted ? 'silent' : 'sound')
     get('sound').setAttribute('aria-label', muted ? 'Unmute' : 'Mute')
   }
-  mode(mode: Mode, seconds = 0, count = 0, kills = 0) {
+  mode(mode: Mode, seconds = 0, count = 0, kills = 0, points = 0) {
     this.root.dataset.mode = mode
     if (mode === 'playing' || mode === 'title') return
     const result = mode === 'victory' || mode === 'defeat'
@@ -91,9 +97,29 @@ export class View {
     }[mode]
     get('details').innerHTML = result
       ? `<p>${mode === 'victory' ? 'Shila-Bagh rests. Light returns to the valley.' : 'The river calls you back.'}</p>
-   <div class="keys"><div>Playtime <kbd>${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}</kbd></div>
+   <div class="keys"><div>Score <kbd>${points.toLocaleString('en-US')}</kbd></div><div>Playtime <kbd>${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}</kbd></div>
    <div>Lotus Shards <kbd>${count} / 3</kbd></div><div>Spirits calmed <kbd>${kills}</kbd></div></div>`
-      : controls
+      : (mode === 'paused' ? `<div class="total">Score · ${points.toLocaleString('en-US')}</div>` : '') +
+        controls
+  }
+  points(score: number, bonus: number) {
+    const el = get('score')
+    el.querySelector('strong')!.textContent = score.toLocaleString('en-US')
+    const popup = el.querySelector('small')!
+    popup.getAnimations().forEach((animation) => animation.cancel())
+    popup.textContent = bonus ? '+' + bonus : ''
+    if (bonus)
+      popup.animate(
+        [
+          { opacity: 1, transform: 'translateY(5px)' },
+          { opacity: 1, offset: 0.68 },
+          { opacity: 0, transform: 'translateY(-5px)' },
+        ],
+        1000,
+      )
+  }
+  aim(focused: boolean) {
+    get('reticle').classList.toggle('focused', focused)
   }
   bars(hp: number, stamina: number, mana: number, count: number) {
     ;[hp, stamina, mana].forEach((n, i) => {
@@ -111,7 +137,9 @@ export class View {
     if (compass.textContent !== label) compass.textContent = label
     get('compass').querySelector('em')!.style.transform = 'rotate(' + rotation + 'rad)'
   }
-  boss(hp: number) {
+  boss(hp: number, exposed: boolean) {
+    get('boss').classList.toggle('exposed', exposed)
+    get('boss').classList.toggle('enraged', hp <= 50)
     get('boss').style.display = hp > 0 ? 'block' : 'none'
     get('boss').querySelector('b')!.style.width = hp + '%'
   }
@@ -145,6 +173,8 @@ export class View {
     ).onfinish = () => el.remove()
   }
   clear() {
+    this.points(0, 0)
+    this.aim(false)
     this.notice('')
     get('numbers').replaceChildren()
     this.prompt('', false)

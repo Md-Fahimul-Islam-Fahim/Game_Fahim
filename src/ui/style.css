@@ -545,3 +545,132 @@ h3 {
     margin-top: 0;
   }
 }
+#score {
+  position: absolute;
+  right: 2.3vw;
+  top: calc(clamp(14px, 3.5vh, 34px) + 54px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: var(--edge);
+  padding: 5px 14px;
+  border-radius: 22px;
+  color: var(--gold);
+  background: var(--glass);
+  font: 600 13px Cinzel;
+  letter-spacing: 0.05em;
+}
+#score svg {
+  width: 15px;
+}
+#score strong {
+  font: 700 18px system-ui;
+  color: #fff5de;
+  font-variant-numeric: tabular-nums;
+}
+#score small {
+  position: absolute;
+  top: 100%;
+  right: 12px;
+  opacity: 0;
+  color: #ffef96;
+  font: 700 17px system-ui;
+  filter: drop-shadow(0 0 3px #401322);
+}
+.total {
+  color: var(--gold);
+  font: 600 17px Cinzel;
+}
+#reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  transform: translate(-50%, -50%);
+  color: #fffbdd;
+  filter: drop-shadow(0 1px 1px #190615) drop-shadow(0 0 2px #190615);
+  transition:
+    color 0.1s,
+    width 0.1s;
+}
+#reticle.focused {
+  width: 26px;
+  color: #74ffec;
+}
+#boss.enraged {
+  color: #fff0b8;
+}
+#boss.enraged b {
+  color: #ff5918;
+}
+#boss.enraged::before {
+  content: 'Enraged · ';
+  color: #ffbf62;
+}
+@media (max-width: 780px) {
+  #score {
+    top: calc(clamp(14px, 3.5vh, 34px) + 41px);
+    padding: 3px 9px;
+    gap: 5px;
+    font-size: 11px;
+  }
+  #score strong {
+    font-size: 15px;
+  }
+  #score svg {
+    width: 12px;
+  }
+  #score small {
+    right: calc(100% + 5px);
+    top: 4px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 580px) {
+  #score small {
+    right: 8px;
+    top: 100%;
+  }
+  #boss {
+    width: 76vw;
+  }
+  #home {
+    letter-spacing: 0.15em;
+  }
+  .keys div {
+    font-size: 14px;
+  }
+}
+@media (max-height: 600px) {
+  .keys {
+    margin: 1.2vh 0;
+  }
+  .keys div {
+    height: 4.7vh;
+    font-size: 13px;
+  }
+  .total {
+    font-size: 13px;
+  }
+  #boss {
+    font-size: 13px;
+  }
+}
+@media (max-height: 390px) {
+  #modal article {
+    padding-block: 5px;
+  }
+  .keys div {
+    height: 4.5vh;
+  }
+  article p {
+    margin: 5px 0;
+  }
+}
+#boss.exposed::before {
+  content: 'Exposed · ';
+  color: #8dfff3;
+}
+#boss.exposed b {
+  color: #36bea9;
+}
