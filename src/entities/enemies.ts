@@ -16,6 +16,7 @@ export class Spirit {
   timer = 0
   flash = 0
   attacks = 0
+  baseLife: number
   life: number
   hp: number
   speed: number
@@ -46,7 +47,7 @@ export class Spirit {
       golem: [132, 2.85, 1.03],
       tiger: [620, 6.1, 1.96],
     }[kind]
-    this.hp = this.life = hp
+    this.baseLife = this.hp = this.life = hp
     this.speed = speed
     this.radius = r
     if (kind === 'slime') {

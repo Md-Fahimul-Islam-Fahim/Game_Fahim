@@ -6,15 +6,18 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node tests/browser.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^6.0.0",
     "@fontsource/cormorant-garamond": "^6.0.0",
+    "@fontsource/noto-sans-bengali": "^6.0.0",
     "three": "^0.180.0"
   },
   "devDependencies": {
     "@types/three": "^0.180.0",
+    "playwright-core": "^1.66.1",
     "typescript": "5.9",
     "vite": "^7.3.8"
   }

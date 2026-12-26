@@ -8,9 +8,11 @@ import { flora } from './world/flora'
 import { particles } from './world/particles'
 import { Game } from './game'
 import './ui/style.css'
+import './ui/expansion.css'
+import { prefs } from './journal'
+import { monsoon } from './world/rain'
 import { View } from './ui/view'
 const ui = new View()
-ui.mode('title')
 
 const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
 renderer.shadowMap.enabled = true
@@ -36,7 +38,8 @@ terrain(scene)
 const places = landmarks(garden, scene)
 flora(garden)
 garden.flush(scene)
-const game = new Game(scene, camera, ui, places, fx, renderer.domElement)
+const game = new Game(scene, camera, ui, places, fx, renderer.domElement, waterTick.boats)
+const rain = monsoon(scene)
 const syncParts = rigBatches(scene)
 
 let prev = performance.now(),
@@ -44,12 +47,23 @@ let prev = performance.now(),
 function loop(now: number) {
   const dt = Math.min(0.05, (now - prev) / 1000)
   prev = now
-  if (game.mode !== 'paused') t += dt
+  const active = game.mode === 'title' || game.mode === 'victory' || (game.mode === 'playing' && !game.photo)
+  if (active) t += dt
   game.update(dt, t)
-  skyTick(t, camera, game.mode === 'victory')
+  skyTick(
+    t,
+    camera,
+    game.mode === 'victory',
+    dt,
+    game.elapsed,
+    game.awake && game.boss.enraged && game.mode !== 'victory',
+    prefs.rain,
+  )
+  rain.update(t, camera, prefs.rain)
+  game.audio.weather(prefs.rain)
   wind(t)
-  waterTick(t)
-  fx.update(t, game.mode === 'paused' ? 0 : dt)
+  waterTick.update(t)
+  fx.update(t, active ? dt : 0)
   places.animate(t, camera)
   syncParts()
   renderer.render(scene, camera)

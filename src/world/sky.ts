@@ -15,18 +15,20 @@ export function sky(scene: T.Scene) {
   const hemi = new T.HemisphereLight(0xfadcf9, 0xd883a1, 1.32)
   scene.add(sun, hemi)
   scene.fog = new T.Fog(0xffaa77, 9, 151)
-  const time = { value: 0 },
+  const dusk = { value: 0 },
+    storm = { value: 0 },
+    time = { value: 0 },
     light = { value: 0 }
   const dome = new T.Mesh(
     new T.SphereGeometry(340, 40, 28),
     new T.ShaderMaterial({
-      uniforms: { time, sun: { value: sunDir }, light },
+      uniforms: { dusk, storm, time, sun: { value: sunDir }, light },
       side: T.BackSide,
       depthWrite: false,
       vertexShader: `varying vec3 ray;
   void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader: `varying vec3 ray;
-  uniform float time,light;
+  uniform float time,light,dusk,storm;
   uniform vec3 sun;
   float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
   float noise(vec2 p){
@@ -45,6 +47,10 @@ export function sky(scene: T.Scene) {
    col+=vec3(.19,.08,.04)*smoothstep(.58,.65,n)*(1.-smoothstep(.64,.73,n));
    col+=vec3(.52,.37,.095)*exp(-s*4.)+vec3(.54,.4,.31)*exp(-s*13.);
    col=mix(col,vec3(1.,1.,.865),1.-smoothstep(.042,.043,s));
+   vec3 night=mix(vec3(.75,.27,.32),vec3(.055,.064,.25),smoothstep(.01,.4,h))+.085*n;
+   night+=vec3(.96,.87,.63)*step(.996,hash(floor(uv*92.)))*smoothstep(.19,.53,h);
+   col=mix(col,night,dusk);
+   col=mix(col,vec3(.28,.33,.44)+.18*n,storm*.53);
    gl_FragColor=sRGBTransferEOTF(vec4(col+light*vec3(.06,.12,.08)+.009*hash(gl_FragCoord.xy),1.));
    #include <colorspace_fragment>
   }`,
@@ -122,25 +128,52 @@ export function sky(scene: T.Scene) {
     }
   }
   scene.add(birds)
+  const warm = new T.Color(0xffaa77),
+    cool = new T.Color(0x614987),
+    overcast = new T.Color(0x757697)
   let celebration = 0
-  return (t: number, cam: T.Camera, victory: boolean) => {
+  return (
+    t: number,
+    cam: T.Camera,
+    victory: boolean,
+    dt: number,
+    elapsed: number,
+    phase: boolean,
+    raining: boolean,
+  ) => {
+    const target = phase ? 1 : victory ? 0 : Math.pow(Math.sin((elapsed * Math.PI) / 240), 2)
+    dusk.value += (target - dusk.value) * (1 - Math.exp(-dt * 1.55))
+    storm.value += (Number(raining) - storm.value) * (1 - Math.exp(-dt * 2))
+    scene
+      .fog!.color.copy(warm)
+      .lerp(cool, dusk.value)
+      .lerp(overcast, storm.value * 0.53)
+    sunDir.set(-0.48, 0.247 - 0.32 * dusk.value, -1).normalize()
+    sun.color.set(0xffc174).lerp(cool, dusk.value * 0.9)
+    hemi.color.set(0xfadcf9).lerp(cool, dusk.value * 0.57)
     dome.position.copy(cam.position)
     time.value = t
     light.value = victory ? Math.min(1, light.value + 0.012) : 0
-    sun.intensity = 2.35 + light.value
+    sun.intensity = 2.35 + light.value - 1.42 * dusk.value - 0.54 * storm.value
     hemi.intensity = 1.32 + light.value * 0.8
     birds.position.set(-23 + sin(t * 0.095) * 19, 13 + sin(t * 0.48), -18)
     birds.children.forEach(
       (b, i) => (b.rotation.z = b.userData.side * (0.29 + 0.45 * sin(t * 5 + Math.floor(i / 2) * 3))),
     )
-    if (!victory) celebration = t
-    const n = (paper.count = trim.count = wick.count = victory ? count : 102)
+    if (!victory && !phase) celebration = t
+    const n =
+      (paper.count =
+      trim.count =
+      wick.count =
+        victory || phase ? count : 102 + Math.floor(dusk.value * 29))
     for (let i = 0; i < n; i++) {
       const { x, y, z, k, s } = lanterns[i]
       const extra = i >= 102
       dummy.position.set(
         (extra ? x * 0.47 : x) + sin(t * 0.37 + i) * 0.68,
-        extra ? 6 + (((t - celebration) * 3 + y * 0.19) % 32) : (y + t * (i < 6 ? 0.13 : 0.42)) % 52,
+        extra
+          ? 11 + ((victory || phase ? (t - celebration) * 3 + y * 0.19 : t * 0.51 + y) % 32)
+          : (y + t * (i < 6 ? 0.13 : 0.42)) % 52,
         extra ? -25 + z * 0.38 : z,
       )
       dummy.rotation.set(0.045 * sin(i + t), i, 0.105 * cos(i + t * 0.65))

@@ -1,3 +1,4 @@
+import { mobile } from './ui/touch'
 // Pointer lock lets a long turn continue past the edge of the browser window.
 // Embedded browsers may deny it, so relative movement also works without it.
 export class Mouse {
@@ -47,6 +48,7 @@ export class Mouse {
     })
   }
   capture() {
+    if (mobile()) return
     if (!this.canvas.requestPointerLock || document.pointerLockElement) return
     try {
       this.canvas.requestPointerLock()?.catch(() => {})

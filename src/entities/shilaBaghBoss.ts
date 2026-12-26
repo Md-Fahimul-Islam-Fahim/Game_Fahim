@@ -60,7 +60,8 @@ export function shilaBagh(body: T.Group) {
   for (let i = 0; i < 10; i++)
     part(tail, 'orb', i % 2 ? clay : obsidian, 0, i * i * 0.029, -i * 0.27, 0.39, 0.46, 0.51)
   return (t: number, wind: boolean, stunned: boolean, running: boolean, enraged: boolean) => {
-    runes.color.set(stunned ? 0xfffee2 : wind ? 0xff4b15 : enraged ? 0xff6221 : 0xffc128)
+    runes.color.set(stunned ? 0xfffee2 : wind ? 0xff4b15 : enraged ? 0xffed72 : 0xffc128)
+    if (enraged && !wind && !stunned) runes.color.multiplyScalar(1.6 + 0.55 * sin(t * 9))
     head.rotation.x = stunned ? 0.47 : wind ? -0.24 : 0.05 * sin(t * 3)
     tail.rotation.y = 0.84 * sin(t * 2.6)
     paws.forEach((p, i) => (p.rotation.x = running ? sin(t * 9 + i * 2) * 0.42 : 0))

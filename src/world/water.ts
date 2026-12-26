@@ -59,10 +59,10 @@ export function water(scene: T.Scene) {
   }
   scene.add(river)
   const boats = [
-    [-14.4, 27.5, 0.12],
-    [-28, 22, -0.5],
-    [27, 12, 1.2],
-    [50, 18, 0.6],
+    [-4, 31, pi / 2],
+    [-25, 23, 0],
+    [34, 16, pi / 2],
+    [22, 28, 0],
   ].map(([x, z, angle]) => {
     const boat = new T.Group()
     boat.position.set(x, 0, z)
@@ -100,11 +100,14 @@ export function water(scene: T.Scene) {
     glow(boat, 0xff8b21, 1.7, -1.56, 1.86, 0)
     return boat
   })
-  return (t: number) => {
-    ;(river.material as T.ShaderMaterial).uniforms.time.value = t
-    boats.forEach((b, i) => {
-      b.position.y = 0.036 * Math.sin(t + i)
-      b.rotation.x = 0.055 * Math.sin(t * 1.3 + i)
-    })
+  return {
+    boats,
+    update(t: number) {
+      ;(river.material as T.ShaderMaterial).uniforms.time.value = t
+      boats.forEach((b, i) => {
+        b.position.y = 0.036 * Math.sin(t + i)
+        b.rotation.x = 0.055 * Math.sin(t * 1.3 + i)
+      })
+    },
   }
 }

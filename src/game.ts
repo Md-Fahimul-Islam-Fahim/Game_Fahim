@@ -1,3 +1,9 @@
+import { Journal, prefs, region, tr, num, inventory, costs, type Purchase } from './journal'
+import { Guidance, objective, type Attack } from './ui/guidance'
+import { MiniMap } from './ui/map'
+import { touchControls } from './ui/touch'
+import { Fleet } from './world/fleet'
+import { ghat, boatman, shrine } from './world/ghat'
 import * as T from 'three'
 import { Mouse } from './mouse'
 import { Traveler } from './entities/player'
@@ -8,14 +14,14 @@ import { View, type Mode } from './ui/view'
 import { angle, clamp, cos, dir, dist, max, min, pi, sin, turn, v } from './utils/math'
 import { cameraLimit, constrain } from './utils/collision'
 import { ground, getTerrainHeight as H, surface } from './world/terrain'
-import { bellPoint, gatePoint, sites, landmarks } from './world/landmarks'
+import { gatePoint, sites, landmarks } from './world/landmarks'
 import { glow, part } from './world/props'
 import type { particles } from './world/particles'
 
 type Places = ReturnType<typeof landmarks>
 type FX = ReturnType<typeof particles>
 const points = { slime: 100, wisp: 150, golem: 250, tiger: 1000, bell: 50, shard: 250 }
-const region = ['Sundar Grove', 'Panam Bridge', 'Nilgiri Ridge', 'Maha-Mandir']
+
 const arena = ground(0, -34)
 const aim = (p: T.Vector3, y = 1) => p.clone().add(v(0, y, 0))
 const down = (t: number, dt: number) => max(0, t - dt)
@@ -54,6 +60,19 @@ export class Game {
   queue = 0
   boltQueue = 0
   use = false
+  journal = new Journal()
+  pack = inventory()
+  checkpoint = 0
+  cooldown = 0
+  secondWave = 0
+  saveTimer = 0
+  photo = false
+  previous: Mode = 'title'
+  stick = new T.Vector2()
+  guidance: Guidance
+  extras: ReturnType<typeof ghat>
+  fleet: Fleet
+  map: MiniMap
   mouse: Mouse
   constructor(
     public scene: T.Scene,
@@ -62,6 +81,7 @@ export class Game {
     public places: Places,
     public fx: FX,
     canvas: HTMLCanvasElement,
+    boats: T.Group[],
   ) {
     this.player = new Traveler(scene)
     this.boss = new Spirit(scene, 'tiger', 0, -38)
@@ -86,52 +106,117 @@ export class Game {
         this.pitch = clamp(this.pitch + dy * 0.0031, -0.45, 1.08)
       },
       (button) => {
+        if (this.photo) {
+          this.photoMode()
+          return
+        }
         if (button === 0) this.queue = 0.28
         if (button === 2) this.boltQueue = 0.28
       },
       pause,
     )
-    for (const key of ['play', 'again']) ui.on(key, () => this.start())
-    for (const key of ['resume', 'pause', 'close']) ui.on(key, pause)
+    this.fleet = new Fleet(scene, boats)
+    this.extras = ghat(scene)
+    this.guidance = new Guidance(this)
+    this.map = new MiniMap(document.getElementById('map') as HTMLCanvasElement)
+    ui.touch = touchControls(this)
+    ui.on('play', () => this.start(false, !!this.journal.run))
+    ui.on('again', () => this.start())
+    ui.on('respawn', () => this.start(false, true))
+    for (const id of ['pause', 'resume', 'close', 'back']) ui.on(id, pause)
     ui.on('home', () => this.start(true))
-    ui.on('controls', () => this.setMode('controls'))
-    const mute = () => {
-      this.audio.toggle()
-      ui.sound(this.audio.muted)
-    }
-    ui.on('sound', mute)
+    ui.on('controls', () => this.panel('controls'))
+    ui.on('photo', () => this.photoMode())
+    ui.on('titleReset', () => this.panel('reset'))
+    ui.on('confirm', () => {
+      this.journal.reset()
+      if (this.audio.muted) this.audio.toggle()
+      this.start(true)
+    })
+    ui.on('lang', () => this.preference('bn'))
+    ui.on('difficulty', () => this.preference('difficulty'))
+    ui.on('sound', () => this.preference('muted'))
     ui.on('full', async () => {
       if (document.fullscreenElement) await document.exitFullscreen()
-      else await document.documentElement.requestFullscreen().catch(() => {})
+      else if (document.documentElement.requestFullscreen)
+        await document.documentElement.requestFullscreen().catch(() => {})
     })
+    if (!document.fullscreenEnabled) document.getElementById('full')!.hidden = true
     window.addEventListener('keydown', (e) => {
       this.audio.unlock()
-      const k = e.code
-      if (k === 'Escape' && !e.repeat) {
+      if (e.code === 'Escape' && !e.repeat) {
         pause()
         return
       }
       if (this.mode !== 'playing') return
-      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault()
-      this.keys.add(k)
-      if (e.repeat) return
-      if (k === 'KeyM') mute()
-      if (k === 'Space') this.player.buffer = 0.16
-      if (k === 'KeyE') this.use = true
-      if (k === 'KeyF') this.queue = 0.25
-      if (k === 'KeyQ') this.boltQueue = 0.25
-      if (k === 'Tab' || k === 'KeyC') this.roll()
+      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code))
+        e.preventDefault()
+      if (!e.repeat) this.press(e.code)
     })
     window.addEventListener('keyup', (e) => this.keys.delete(e.code))
     window.addEventListener('blur', () => {
       if (this.mode === 'playing') pause()
     })
+    window.addEventListener('pagehide', () => {
+      if (this.mode === 'playing') this.journal.save(this)
+    })
     window.addEventListener('pointerdown', () => this.audio.unlock(), { once: true })
+    if (prefs.muted) this.audio.toggle()
+    this.scaleEnemies()
+    this.ui.mode(this)
+  }
+  press(k: string) {
+    if (this.mode !== 'playing') return
+    if (k === 'KeyP') {
+      this.photoMode()
+      return
+    }
+    if (this.photo) return
+    this.keys.add(k)
+    if (k === 'KeyM') this.preference('muted')
+    if (k === 'KeyE') this.use = true
+    if (k === 'KeyH') this.heal()
+    if (this.fleet.riding) return
+    if (k === 'KeyR') this.ultimate()
+    if (k === 'Space') this.player.buffer = 0.16
+    if (k === 'KeyF') this.queue = 0.25
+    if (k === 'KeyQ') this.boltQueue = 0.25
+    if (k === 'Tab' || k === 'KeyC') this.roll()
+  }
+  photoMode() {
+    this.photo = !this.photo
+    this.keys.clear()
+    this.use = false
+    this.ui.root.dataset.photo = String(this.photo)
+  }
+  preference(key: keyof typeof prefs) {
+    if (key === 'difficulty') {
+      prefs.difficulty = (prefs.difficulty + 1) % 3
+      this.scaleEnemies()
+    } else prefs[key] = !prefs[key]
+    if (key === 'muted') this.audio.toggle()
+    if (key === 'hints') this.guidance.reset(true)
+    this.journal.write()
+    this.ui.mode(this)
+  }
+  scaleEnemies() {
+    for (const e of this.enemies) {
+      const ratio = e.hp / e.life
+      e.life = Math.round(e.baseLife * [0.72, 1, 1.36][prefs.difficulty])
+      e.hp = ratio ? Math.max(1, Math.round(ratio * e.life)) : 0
+    }
+  }
+  panel(mode: Mode) {
+    this.previous = this.mode
+    this.setMode(mode)
   }
   setMode(m: Mode) {
+    if (this.photo) this.photoMode()
+    if (this.mode === 'playing' && m !== 'victory' && m !== 'title') this.journal.save(this)
     this.mode = m
-    this.ui.mode(m, this.elapsed, this.count, this.kills, this.score)
+    this.ui.mode(this)
     this.keys.clear()
+    this.stick.set(0, 0)
     if (m === 'playing') this.mouse.capture()
     else this.mouse.clear()
     this.use = false
@@ -139,30 +224,105 @@ export class Game {
     ;(document.activeElement as HTMLElement)?.blur()
   }
   pause() {
-    if (this.mode === 'controls') this.setMode('title')
-    else if (this.mode === 'playing') this.setMode('paused')
+    if (this.mode === 'playing') this.setMode('paused')
     else if (this.mode === 'paused') this.setMode('playing')
+    else if (this.mode === 'controls' || this.mode === 'reset') this.setMode(this.previous)
+    else if (this.mode === 'boatman' || this.mode === 'shrine') this.setMode('playing')
   }
-  start(title = false) {
+  start(title = false, resume = false) {
     this.player.reset()
     this.player.root.visible = this.player.blob.visible = !title
     this.enemies.forEach((e) => e.reset())
+    this.scaleEnemies()
     this.gems.forEach((g) => (g.visible = true))
     this.visited.clear()
     this.fx.clear()
     this.shots.clear()
     this.ui.clear()
+    this.extras.clear()
+    this.fleet.reset()
+    this.pack = inventory()
+    this.checkpoint = this.cooldown = this.secondWave = this.saveTimer = 0
     this.count = this.elapsed = this.kills = this.score = this.stop = this.shake = 0
     this.yaw = pi + 0.117
     this.pitch = 0.14
     this.awake = this.bell = this.exhausted = false
-    this.open(this.places.puzzle, false)
-    this.open(this.places.gate, false)
+    if (resume) this.journal.restore(this)
+    this.guidance.reset()
+    this.open(this.places.puzzle, this.bell)
+    this.open(this.places.gate, this.count === 3)
     this.setMode(title ? 'title' : 'playing')
     if (!title) {
+      this.journal.save(this)
       this.audio.play('visit')
-      this.ui.notice('Bot-Gach Ghat')
+      this.ui.notice(resume ? tr('Checkpoint restored', 'চেকপয়েন্টে ফিরেছেন') : region(4))
     }
+  }
+  get maxHP() {
+    return 100 + this.pack.health * 20
+  }
+  get maxMana() {
+    return 100 + this.pack.mana * 20
+  }
+  buy(k: Purchase) {
+    if (this.mode !== 'shrine' || this.pack.petals < costs[k]) return
+    this.pack.petals -= costs[k]
+    this.pack[k]++
+    if (k === 'health') this.player.hp += 20
+    if (k === 'mana') this.player.mana += 20
+    this.journal.save(this)
+    this.audio.play('ring')
+    this.ui.mode(this)
+  }
+  heal() {
+    if (!this.pack.potions) {
+      this.ui.notice(tr('Refill at the Lotus Shrine', 'পদ্মবেদি থেকে ওষুধ নিন'))
+      return
+    }
+    if (this.player.hp >= this.maxHP) {
+      this.ui.notice(tr('Full health', 'স্বাস্থ্য পূর্ণ'))
+      return
+    }
+    this.pack.potions--
+    this.player.hp = min(this.maxHP, this.player.hp + 50)
+    this.fx.burst(aim(this.player.p), 0x68ffae, 26)
+    this.audio.play('ring')
+    this.journal.save(this)
+  }
+  ultimate() {
+    const a = this.player
+    if (this.cooldown > 0) {
+      this.ui.notice(tr('Recharging', 'প্রস্তুত হচ্ছে') + ' · ' + num(Math.ceil(this.cooldown)))
+      return
+    }
+    if (a.mana < this.maxMana) {
+      this.ui.notice(tr('Fill Mana to unleash the wave', 'তরঙ্গ ছাড়তে মানা পূর্ণ করুন'))
+      return
+    }
+    a.mana = 0
+    this.cooldown = 18
+    this.extras.burst(a.p)
+    this.audio.play('shard')
+    this.shake = 0.19
+    this.fx.burst(aim(a.p), 0xffdd4b, 60)
+    for (const e of this.enemies) {
+      if (!e.root.visible || dist(e.p, a.p) > 10 || (!this.bell && e.kind === 'wisp')) continue
+      this.hit(e, 58, true)
+      e.impulse.copy(dir(angle(a.p, e.p), e === this.boss ? 17 : 31))
+    }
+    if (this.mode === 'playing') this.journal.save(this)
+  }
+  ringBell() {
+    if (this.bell) return
+    this.open(this.places.puzzle, true)
+    this.bell = true
+    this.award(points.bell)
+    this.audio.play('bell')
+    this.fx.burst(this.places.bell.position, 0xffdb75, 37)
+    this.ui.notice(tr('Panam arch opened', 'পানামের ফটক খুলেছে'))
+    this.checkpoint = 5
+    this.guidance.progress()
+    this.journal.save(this)
   }
   open(group: Places['gate'], open: boolean) {
     group.door.visible = !open
@@ -170,12 +330,15 @@ export class Game {
   }
   movement() {
     const k = (a: string, b: string) => +(this.keys.has(a) || this.keys.has(b))
-    return dir(this.yaw, k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'))
+    const move = dir(this.yaw, k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'))
       .add(dir(this.yaw - pi / 2, k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft')))
-      .normalize()
+      .add(dir(this.yaw, this.stick.y))
+      .add(dir(this.yaw - pi / 2, this.stick.x))
+    return move.clampLength(0, 1)
   }
   roll() {
     const a = this.player
+    if (a.stamina < 18) this.guidance.show('stamina')
     if (this.stop || a.roll || a.stamina < 18 || !a.grounded) return
     a.stamina -= 18
     a.invulnerable = 0.51
@@ -200,13 +363,14 @@ export class Game {
     if (b && !wasAngry && e.enraged && e.hp > 0) {
       this.audio.play('roar')
       this.fx.burst(aim(e.p, 2), 0xff4014, 42)
-      this.ui.notice('Shila-Bagh enraged')
+      this.ui.notice(tr('Shila-Bagh enraged', 'শিলা-বাঘ ক্রুদ্ধ'))
+      this.guidance.show('phase')
     }
     e.flash = 0.105
     const p = aim(e.p, b ? 2 : 1)
     this.fx.burst(p, b ? 0xffca5a : 0xff8742, heavy ? 24 : 10)
     this.audio.play('hit')
-    this.ui.number(p, this.cam, String(damage))
+    this.ui.number(p, this.cam, num(damage))
     if (!b) e.impulse.copy(dir(angle(this.player.p, e.p), heavy ? 8 : 3))
     if (heavy) {
       this.stop = 0.065
@@ -220,13 +384,23 @@ export class Game {
       this.shots.clear()
       this.shake = 0
       this.audio.play('victory')
+      this.journal.finish(this.elapsed)
       this.setMode('victory')
-    } else this.shots.heal(e.p)
+    } else {
+      this.shots.heal(e.p)
+      this.extras.drop(this.enemies.indexOf(e), e.p)
+      this.guidance.progress()
+      this.journal.save(this)
+    }
   }
-  hurt(from: T.Vector3, amount: number) {
+  hurt(from: T.Vector3, amount: number, type: Attack) {
     const a = this.player
     if (a.invulnerable > 0 || this.mode !== 'playing') return
+    amount = Math.round(amount * [0.65, 1, 1.42][prefs.difficulty])
+    const previous = a.hp
     a.hp = max(0, a.hp - amount)
+    this.guidance.hit(type)
+    if (previous >= this.maxHP * 0.3 && a.hp < this.maxHP * 0.3) this.guidance.show('hp')
     a.invulnerable = 0.83
     a.impulse.copy(dir(angle(from, a.p), 6))
     this.shake = 0.21
@@ -267,6 +441,9 @@ export class Game {
     if (a.roll || a.strike > 0 || a.cast > 0.18) return
     const slash = this.queue > 0 || this.mouse.slash || this.keys.has('KeyF')
     const bolt = this.boltQueue > 0 || this.mouse.bolt || this.keys.has('KeyQ')
+    if (bolt && a.mana < 14) this.guidance.show('mana')
+    if ((slash || bolt) && this.count < 3 && dist(a.p, gatePoint) < 7) this.guidance.show('gate')
+    if ((slash || bolt) && !this.bell && dist(a.p, v(42, 0, 7)) < 8) this.guidance.show('bell')
     if (!slash && !(bolt && a.cast === 0 && a.mana >= 14)) return
     if (slash) {
       this.queue = 0
@@ -275,10 +452,15 @@ export class Game {
       const heavy = a.combo === 3
       a.strike = heavy ? 0.41 : 0.3
       this.audio.play('slash')
+      const bell = this.places.bell.position
+      if (!this.bell && dist(a.p, bell) < 3.65 && cos(angle(a.p, bell) - this.yaw) > 0.05) this.ringBell()
       for (const e of this.enemies) {
         if (!e.root.visible || (e.kind === 'wisp' && !this.bell)) continue
         if (dist(e.p, a.p) > (heavy ? 3.15 : 2.65) + e.radius || Math.abs(e.p.y - a.p.y) > 3) continue
-        if (cos(angle(a.p, e.p) - this.yaw) > 0.08) this.hit(e, heavy ? 29 : 16, heavy)
+        if (cos(angle(a.p, e.p) - this.yaw) > 0.08) {
+          this.hit(e, (heavy ? 29 : 16) + 5 * this.pack.blade, heavy)
+          a.mana = min(this.maxMana, a.mana + 9)
+        }
       }
     } else {
       this.boltQueue = 0
@@ -307,7 +489,9 @@ export class Game {
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'))
     a.stamina = clamp(a.stamina + dt * (fast ? -18 : a.roll ? 0 : 17), 0, 100)
     if (a.stamina === 0) this.exhausted = true
-    a.mana = min(100, a.mana + dt * 7)
+    if (moving && this.exhausted && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')))
+      this.guidance.show('stamina')
+    a.mana = min(this.maxMana, a.mana + dt * 7)
     if (a.buffer && a.coyote && !a.roll) {
       a.grounded = false
       a.vy = 9.28
@@ -356,41 +540,44 @@ export class Game {
       active = false
     for (let i = 0; i < 4; i++) {
       if (!this.visited.has(i) && dist(p, i === 3 ? gatePoint : sites[i]) < 14) {
-        this.ui.notice(region[i])
+        this.ui.notice(region(i))
         this.visited.add(i)
         this.audio.play('visit')
       }
     }
-    let target = gatePoint,
-      index = 3
-    const bell = this.places.bell.position
-    if (!this.bell && dist(bell, p) < 3.8) {
-      label = 'Ring brass bell'
+    const boat = this.fleet.nearby(p)
+    if (dist(p, boatman) < 2.8 || dist(p, shrine) < 2.8) {
+      const talk = dist(p, boatman) < 2.8
+      label = talk
+        ? tr('Talk to boatman', 'মাঝির সঙ্গে কথা বলুন')
+        : tr('Upgrade at shrine', 'পদ্মবেদিতে উন্নতি করুন')
       active = true
       if (this.use) {
-        this.open(this.places.puzzle, true)
-        this.bell = true
-        this.award(points.bell)
-        this.audio.play('bell')
-        this.fx.burst(bell, 0xffdb75, 37)
-        this.ui.notice('Panam arch opened')
-      }
-    }
-    this.gems.forEach((g, i) => {
-      if (!g.visible) return
-      const locked = i === 1 && !this.bell
-      const point = locked ? bell : g.position
-      if (index === 3 || dist(p, point) < dist(p, target)) {
-        index = i
-        target = point
-      }
-      if (dist(p, g.position) > 3.6 || locked) return
-      const guard = this.enemies.slice(i * 2, i * 2 + 2).find((e) => e.hp > 0)
-      if (guard) {
-        label = 'Calm the ' + names[guard.kind]
+        this.checkpoint = 0
+        this.setMode(talk ? 'boatman' : 'shrine')
         return
       }
-      label = 'Collect Lotus Shard'
+    } else if (boat) {
+      label = tr('Board nouka', 'নৌকায় উঠুন')
+      active = true
+      if (this.use) {
+        this.use = false
+        this.fleet.board(this, boat)
+        return
+      }
+    } else if (!this.bell && dist(this.places.bell.position, p) < 3.8) {
+      label = tr('Ring brass bell', 'ঘণ্টা বাজান')
+      active = true
+      if (this.use) this.ringBell()
+    }
+    this.gems.forEach((g, i) => {
+      if (!g.visible || dist(p, g.position) > 3.6 || (i === 1 && !this.bell)) return
+      const guard = this.enemies.slice(i * 2, i * 2 + 2).find((e) => e.hp > 0)
+      if (guard) {
+        label = tr('Calm the ' + names[guard.kind], ['জলপিশাচ', 'আলেয়া', 'মাটির রাক্ষস'][i] + ' শান্ত করুন')
+        return
+      }
+      label = tr('Collect Lotus Shard', 'পদ্মের খণ্ড নিন')
       active = true
       if (this.use) {
         this.count++
@@ -398,35 +585,46 @@ export class Game {
         g.visible = false
         this.audio.play('shard')
         this.fx.burst(g.position, 0x70fff2, 45)
-        a.hp = min(100, a.hp + 24)
-        a.mana = 100
+        a.hp = min(this.maxHP, a.hp + 24)
+        a.mana = this.maxMana
         if (this.count === 3) this.open(this.places.gate, true)
-        this.ui.notice(this.count === 3 ? 'Maha-Mandir unsealed' : 'Lotus Shard · ' + this.count + ' / 3')
+        this.ui.notice(
+          this.count === 3
+            ? tr('Maha-Mandir unsealed', 'মহামন্দির খুলেছে')
+            : tr('Lotus Shard', 'পদ্মের খণ্ড') + ' · ' + num(this.count) + ' / ' + num(3),
+        )
+        this.checkpoint = this.count === 3 ? 4 : i + 1
+        this.guidance.progress()
+        this.journal.save(this)
       }
     })
-    if (dist(p, gatePoint) < 5 && this.count < 3) label = 'Seal · ' + this.count + ' / 3 Lotus Shards'
+    if (dist(p, gatePoint) < 5 && this.count < 3)
+      label = tr('Seal', 'সিলমোহর') + ' · ' + num(this.count) + ' / ' + num(3)
     if (this.count === 3 && !this.awake && dist(p, arena) < 14.25 && Math.abs(p.x) < 3.34 && p.z > -22) {
       this.awake = true
       this.boss.show(true)
       this.boss.change('chase')
+      this.guidance.progress()
       this.audio.play('roar')
-      this.ui.notice('Shila-Bagh awakens')
-    }
-    if (this.awake) {
-      target = this.boss.p
-      index = 3
+      this.ui.notice(tr('Shila-Bagh awakens', 'জেগেছে শিলা-বাঘ'))
     }
     for (const h of this.shots.hearts)
-      if (h.visible && dist(p, h.position) < 1.75 && a.hp < 100) {
+      if (h.visible && dist(p, h.position) < 1.75 && a.hp < this.maxHP) {
         h.visible = false
         this.audio.play('ring')
-        this.ui.number(aim(p, 2), this.cam, '+' + min(22, 100 - a.hp), '#88ffad')
-        a.hp = min(100, a.hp + 22)
+        this.ui.number(aim(p, 2), this.cam, '+' + min(22, this.maxHP - a.hp), '#88ffad')
+        a.hp = min(this.maxHP, a.hp + 22)
+      }
+    for (const drop of this.extras.drops)
+      if (drop.visible && dist(p, drop.position) < 2.7) {
+        drop.visible = false
+        this.audio.play('ring')
+        this.pack.petals += 2
+        this.ui.number(aim(p, 2), this.cam, tr('+2 petals', '+২ পাপড়ি'))
+        this.journal.save(this)
       }
     this.ui.prompt(label, active)
     this.use = false
-    const name = this.awake ? 'Shila-Bagh' : index === 1 && !this.bell ? 'Brass Bell' : region[index]
-    this.ui.target(name, dist(p, target), this.yaw - angle(p, target) - pi / 2)
   }
   enemy(e: Spirit, dt: number, t: number) {
     if (!e.root.visible) return
@@ -474,11 +672,11 @@ export class Game {
       } else if (g) {
         this.fx.burst(aim(p, 0.29), 0xff7b35, 32)
         this.audio.play('hit')
-        if (d <= 4.1 && a.p.y - p.y < 1.35) this.hurt(p, 28)
+        if (d <= 4.1 && a.p.y - p.y < 1.35) this.hurt(p, 28, 'slam')
         this.shake = 0.13
         e.change('rest', 1.22)
       } else {
-        if (angry && d > 4) this.shots.volley(aim(p, 1.65), aim(e.goal))
+        if (angry && d > 4) this.shots.volley(aim(p, 1.65), aim(e.goal), true)
         e.start.copy(p)
         e.change('leap', b ? 0.51 : 0.45)
       }
@@ -487,7 +685,7 @@ export class Game {
       p.copy(e.start).lerp(e.goal, u)
       p.y = H(p.x, p.z) + (b ? 2 : 1.12) * sin(pi * u)
       if (dist(a.p, p) < (b ? 2.55 : 1.44) && u > 0.43 && a.p.y - p.y < 1.22)
-        this.hurt(e.start, angry ? 31 : b ? 25 : 15)
+        this.hurt(e.start, angry ? 31 : b ? 25 : 15, b ? 'pounce' : 'lunge')
       if (e.timer === 0) {
         this.fx.burst(aim(p, 0.28), b ? 0xffb22c : 0x56ff99, b ? 30 : 12)
         if (b) {
@@ -500,7 +698,11 @@ export class Game {
             wave.ripple.position.copy(aim(p, 0.32))
             e.change('stun', angry ? 1.85 : 2.35)
             this.audio.play('roar')
-            this.ui.notice('Runes exposed')
+            this.ui.notice(tr('Runes exposed', 'চিহ্ন উন্মুক্ত'))
+            if (angry) {
+              this.secondWave = 1.14
+              this.guidance.show('phase')
+            }
           } else e.change('rest', angry ? 0.22 : 0.58)
         } else e.change('rest', 0.95)
       }
@@ -521,14 +723,26 @@ export class Game {
     const a = this.player,
       s = this.shots
     this.enemies.forEach((e) => this.enemy(e, dt, t))
-    if (s.ripple.visible) {
-      s.radius += dt * (this.boss.enraged ? 10.5 : 8.8)
-      s.ripple.scale.setScalar(s.radius)
-      if (Math.abs(dist(s.ripple.position, a.p) - s.radius) < 0.5 && a.p.y < 9.53)
-        this.hurt(s.ripple.position, 22)
-      if (s.radius > 25) s.ripple.visible = false
+    if (this.secondWave > 0) {
+      this.secondWave = down(this.secondWave, dt)
+      if (!this.secondWave) {
+        s.echo.position.copy(s.ripple.position)
+        s.echo.visible = true
+        s.echoRadius = 0.4
+        this.audio.play('roar')
+        this.shake = 0.12
+      }
     }
-    s.update(dt, t, (p, friendly) => {
+    for (const echo of [false, true]) {
+      const ring = echo ? s.echo : s.ripple
+      if (!ring.visible) continue
+      const key = echo ? 'echoRadius' : 'radius'
+      const r = (s[key] += dt * (this.boss.enraged ? 10.5 : 8.8))
+      ring.scale.setScalar(r)
+      if (Math.abs(dist(ring.position, a.p) - r) < 0.5 && a.p.y < 9.53) this.hurt(ring.position, 22, 'roar')
+      if (r > 25) ring.visible = false
+    }
+    s.update(dt, t, (p, friendly, fireball) => {
       if (friendly) {
         const e = this.enemies.find(
           (e) =>
@@ -542,7 +756,7 @@ export class Game {
           return true
         }
       } else if (dist(p, a.p) < 0.85 && Math.abs(a.p.y + 1 - p.y) < 1.1) {
-        this.hurt(p, 17)
+        this.hurt(p, 17, fireball ? 'fire' : 'orb')
         this.fx.burst(p, 0xff7522)
         return true
       }
@@ -551,17 +765,22 @@ export class Game {
   }
   camera(t: number) {
     const cam = this.cam
-    if (this.mode === 'title' || this.mode === 'controls') {
+    if (
+      this.mode === 'title' ||
+      ((this.mode === 'controls' || this.mode === 'reset') && this.previous === 'title')
+    ) {
       const narrow = clamp((1.42 - cam.aspect) * 0.19, 0, 0.19)
       cam.position.set(-4 + sin(t * 0.092) * 0.35, 3.4, 41.65)
       cam.rotation.set(0.177, 0.253 + 0.011 * sin(t * 0.092) - narrow, 0, 'YXZ')
       return
     }
-    const origin = aim(this.player.p, 2.35)
+    const boat = this.fleet.riding
+    const origin = boat ? aim(boat.position, 1.6) : aim(this.player.p, 2.35)
+    const distance = boat ? 12.5 : this.distance
     const shoulder = dir(this.yaw - pi / 2, min(1.08, cam.aspect * 1.1))
     const pivot = cameraLimit(origin, shoulder)
-    const delta = dir(this.yaw, -this.distance * cos(this.pitch))
-    delta.y = this.distance * sin(this.pitch)
+    const delta = dir(this.yaw, -distance * cos(this.pitch))
+    delta.y = distance * sin(this.pitch)
     const end = cameraLimit(pivot, delta)
     // Lift the boom over ridges as well as pulling it in around colliders.
     for (let i = 2; i < 10; i++) {
@@ -582,16 +801,42 @@ export class Game {
     })
     this.places.petals.forEach((g, i) => (g.visible = i < this.count))
     this.places.bell.rotation.x = this.bell ? sin(t * 6) * 0.34 : 0
+    if (this.photo) {
+      this.camera(t)
+      return
+    }
     this.stop = down(this.stop, dt)
+    this.extras.animate(t, this.mode === 'playing' ? dt : 0)
     if (this.mode === 'playing' && !this.stop) {
       this.elapsed += dt
       this.shake = down(this.shake, dt)
-      this.move(dt, t)
-      if (this.mode === 'playing') {
-        this.interact()
-        this.fight(dt, t)
+      this.cooldown = down(this.cooldown, dt)
+      const before = this.player.p.clone()
+      if (this.fleet.riding) this.fleet.tick(this, dt, t)
+      else {
+        this.move(dt, t)
+        if (this.mode === 'playing') this.interact()
       }
-      this.ui.bars(this.player.hp, this.player.stamina, this.player.mana, this.count)
+      if (this.mode !== 'playing') return
+      this.guidance.tick(dt, before, this.movement().lengthSq() > 0.1)
+      this.fight(dt, t)
+      if (this.mode !== 'playing') return
+      this.ui.root.dataset.riding = String(!!this.fleet.riding)
+      const { id, point } = objective(this)
+      this.ui.target(region(id), dist(this.player.p, point), this.yaw - angle(this.player.p, point) - pi / 2)
+      this.map.update(this)
+      this.ui.resources(this)
+      this.saveTimer += dt
+      if (this.saveTimer >= 4) {
+        this.journal.save(this)
+        this.saveTimer = 0
+      }
+      this.ui.bars(
+        (this.player.hp * 100) / this.maxHP,
+        this.player.stamina,
+        (this.player.mana * 100) / this.maxMana,
+        this.count,
+      )
       this.ui.boss(this.awake ? (this.boss.hp / this.boss.life) * 100 : 0, this.boss.state === 'stun')
     }
     this.camera(t)

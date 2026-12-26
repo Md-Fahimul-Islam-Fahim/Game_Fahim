@@ -603,10 +603,6 @@ h3 {
 #boss.enraged b {
   color: #ff5918;
 }
-#boss.enraged::before {
-  content: 'Enraged · ';
-  color: #ffbf62;
-}
 @media (max-width: 780px) {
   #score {
     top: calc(clamp(14px, 3.5vh, 34px) + 41px);
@@ -666,10 +662,6 @@ h3 {
   article p {
     margin: 5px 0;
   }
-}
-#boss.exposed::before {
-  content: 'Exposed · ';
-  color: #8dfff3;
 }
 #boss.exposed b {
   color: #36bea9;

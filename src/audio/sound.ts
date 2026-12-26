@@ -16,6 +16,34 @@ export class Sound {
   private ctx?: AudioContext
   private master?: GainNode
   private noise?: AudioBuffer
+  private rain?: GainNode
+  private raining = false
+  private nextThunder = 0
+  weather(enabled: boolean) {
+    this.raining = enabled
+    if (!this.ctx || !this.rain) return
+    const t = this.ctx.currentTime
+    if (!enabled) {
+      if (!this.nextThunder) return
+      this.nextThunder = 0
+      this.rain.gain.setTargetAtTime(0, t, 0.08)
+      return
+    }
+    if (this.nextThunder === 0) this.rain.gain.setTargetAtTime(0.095, t, 0.16)
+    if (t >= this.nextThunder) {
+      this.nextThunder = t + 12 + Math.random() * 12
+      const source = this.ctx.createBufferSource(),
+        g = this.ctx.createGain(),
+        filter = this.ctx.createBiquadFilter()
+      source.buffer = this.noise!
+      filter.frequency.value = 125
+      g.gain.setValueAtTime(0.01, t)
+      g.gain.linearRampToValueAtTime(7, t + 0.48)
+      g.gain.exponentialRampToValueAtTime(0.01, t + 2.6)
+      source.connect(filter).connect(g).connect(this.rain)
+      source.start()
+    }
+  }
   muted = false
   unlock() {
     if (this.ctx) {
@@ -38,6 +66,10 @@ export class Sound {
     air.gain.value = 0.19
     breeze.connect(low).connect(air).connect(master)
     breeze.start()
+    this.rain = c.createGain()
+    this.rain.gain.value = 0
+    breeze.connect(this.rain).connect(master)
+    this.weather(this.raining)
     for (const freq of [110, 164.82, 220.31, 329.85, 441, 4800]) {
       const osc = c.createOscillator(),
         gain = c.createGain(),
